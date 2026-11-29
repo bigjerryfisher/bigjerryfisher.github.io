@@ -1,0 +1,867 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>STEM Festival AR — Wesley Girls' High School</title>
+<script src="https://aframe.io/releases/1.4.2/aframe.min.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/AR-js-org/AR.js@3.4.5/aframe/build/aframe-ar.js"></script>
+<script src="anatomy.js"></script>
+<style>
+  html,body{margin:0;overflow:hidden;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+  #hud{position:fixed;left:0;right:0;top:0;z-index:10;padding:12px 16px;
+       background:linear-gradient(#0b3d1fdd,#0b3d1f00);color:#fff;text-align:center;pointer-events:none}
+  #hud h1{margin:0;font-size:17px;color:#ffe14d;letter-spacing:.5px}
+  #hud p{margin:4px 0 0;font-size:13px;opacity:.9}
+  #found{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:10;
+         background:#ffe14d;color:#0b3d1f;font-weight:700;padding:8px 16px;border-radius:20px;
+         font-size:14px;opacity:0;transition:opacity .3s;pointer-events:none}
+  #aclink{position:fixed;top:10px;right:10px;z-index:11;background:#ffe14d;color:#0b3d1f;font:700 13px system-ui,sans-serif;padding:7px 12px;border-radius:16px;text-decoration:none}
+  #credit{position:fixed;bottom:4px;right:8px;z-index:10;color:#fff8;font-size:10px}
+</style>
+</head>
+<body>
+<div id="hud">
+  <h1>STEM FESTIVAL · AR HOLOGRAMS</h1>
+  <p>Point your camera at a festival card</p>
+</div>
+<div id="found"></div>
+<div id="credit">Built by Axial Robotics</div>
+<a id="aclink" href="air-canvas.html">Air Canvas</a>
+
+<script>
+/* ---------- helper components ---------- */
+
+// Pops the hologram up from the card each time the card is found
+AFRAME.registerComponent('rise', {
+  schema:{dur:{default:1400}, from:{default:'y'}},
+  init(){
+    this.target = this.el.object3D.scale.clone();
+    this.t = null;
+    const marker = this.el.closest('a-marker,[data-card]');
+    marker.addEventListener('markerFound', () => { this.t = 0; });
+    this.el.object3D.scale.set(0.001,0.001,0.001);
+  },
+  tick(time, dt){
+    if (this.t === null) return;
+    this.t = Math.min(1, this.t + dt/this.data.dur);
+    const e = 1 - Math.pow(1 - this.t, 3);            // ease-out
+    const s = this.el.object3D.scale, T = this.target;
+    if (this.data.from === 'y') s.set(T.x, Math.max(.001, T.y*e), T.z);
+    else s.set(Math.max(.001,T.x*e), Math.max(.001,T.y*e), Math.max(.001,T.z*e));
+    if (this.t >= 1) this.t = null;
+  }
+});
+
+// Spin around Y
+AFRAME.registerComponent('spin', {
+  schema:{speed:{default:30}},
+  tick(t, dt){ this.el.object3D.rotation.y += THREE.MathUtils.degToRad(this.data.speed)*dt/1000; }
+});
+
+// Gentle float up/down
+AFRAME.registerComponent('bob', {
+  schema:{amp:{default:.05}, speed:{default:1.5}},
+  init(){ this.y0 = this.el.object3D.position.y; },
+  tick(t){ this.el.object3D.position.y = this.y0 + Math.sin(t/1000*this.data.speed)*this.data.amp; }
+});
+
+// Walks the entity in a circle around the card and swings its limbs
+AFRAME.registerComponent('walker', {
+  schema:{radius:{default:.55}, speed:{default:.6}},
+  tick(t){
+    const a = t/1000*this.data.speed, r = this.data.radius, o = this.el.object3D;
+    o.position.x = Math.cos(a)*r;
+    o.position.z = Math.sin(a)*r;
+    o.rotation.y = -a;                                   // face direction of travel
+    const sw = Math.sin(t/1000*8)*0.6;
+    this.el.querySelectorAll('[limb]').forEach(l=>{
+      const sign = parseFloat(l.getAttribute('limb'));
+      l.object3D.rotation.x = sw*sign;
+    });
+    o.position.y = Math.abs(Math.sin(t/1000*8))*0.03;    // step bounce
+  }
+});
+
+// Five-pointed star (Black Star)
+AFRAME.registerComponent('star', {
+  schema:{outer:{default:.18}, inner:{default:.075}, depth:{default:.05}, color:{default:'#111'}, emissive:{default:'#000'}},
+  init(){
+    const d=this.data, s=new THREE.Shape();
+    for(let i=0;i<10;i++){
+      const r = i%2 ? d.inner : d.outer, a = Math.PI/2 + i*Math.PI/5;
+      const x=Math.cos(a)*r, y=Math.sin(a)*r;
+      i ? s.lineTo(x,y) : s.moveTo(x,y);
+    }
+    s.closePath();
+    const g = new THREE.ExtrudeGeometry(s,{depth:d.depth, bevelEnabled:true, bevelSize:.01, bevelThickness:.01, bevelSegments:2});
+    g.center();
+    const m = new THREE.MeshStandardMaterial({color:d.color, emissive:d.emissive, metalness:.4, roughness:.35});
+    this.el.setObject3D('mesh', new THREE.Mesh(g,m));
+  }
+});
+
+// Glowing sparkles rising out of the card
+AFRAME.registerComponent('sparkles', {
+  schema:{count:{default:80}, color:{default:'#ffe14d'}, radius:{default:.6}, height:{default:1.6}},
+  init(){
+    const d=this.data, n=d.count, pos=new Float32Array(n*3);
+    this.speed = new Float32Array(n);
+    for(let i=0;i<n;i++){
+      const a=Math.random()*Math.PI*2, r=Math.random()*d.radius;
+      pos[i*3]=Math.cos(a)*r; pos[i*3+1]=Math.random()*d.height; pos[i*3+2]=Math.sin(a)*r;
+      this.speed[i]=.15+Math.random()*.35;
+    }
+    const g=new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos,3));
+    const m=new THREE.PointsMaterial({color:d.color, size:.035, transparent:true, opacity:.85,
+                                      blending:THREE.AdditiveBlending, depthWrite:false});
+    this.pts=new THREE.Points(g,m); this.el.setObject3D('mesh', this.pts);
+  },
+  tick(t,dt){
+    const p=this.pts.geometry.attributes.position, H=this.data.height;
+    for(let i=0;i<p.count;i++){
+      let y=p.getY(i)+this.speed[i]*dt/1000; if(y>H) y=0; p.setY(i,y);
+    }
+    p.needsUpdate=true;
+  }
+});
+
+// Turns a flat transparent image into a solid 3D badge: lit front and back faces,
+// with a gold metallic edge built from stacked layers that follow the exact outline
+AFRAME.registerComponent('thick-image', {
+  schema:{src:{type:'map'}, width:{default:1}, height:{default:1}, depth:{default:.08},
+          layers:{default:24}, edge:{default:'#b08a1e'}},
+  init(){
+    const d=this.data, g=new THREE.Group();
+    const tex=new THREE.TextureLoader().load(typeof d.src==='string'?d.src:d.src.src);
+    tex.encoding = THREE.sRGBEncoding; tex.anisotropy = 4;
+    const geo=new THREE.PlaneGeometry(d.width,d.height);
+    const face=new THREE.MeshStandardMaterial({map:tex, alphaTest:.5, metalness:.25, roughness:.45, side:THREE.FrontSide});
+    const edge=new THREE.MeshStandardMaterial({map:tex, color:d.edge, alphaTest:.5, metalness:.95, roughness:.25, side:THREE.DoubleSide});
+    for(let i=1;i<d.layers;i++){
+      const m=new THREE.Mesh(geo,edge); m.position.z=-d.depth/2 + d.depth*i/d.layers; g.add(m);
+    }
+    const front=new THREE.Mesh(geo,face); front.position.z=d.depth/2+.001; g.add(front);
+    const back=new THREE.Mesh(geo,face); back.position.z=-d.depth/2-.001; back.rotation.y=Math.PI; g.add(back);
+    const depth=new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking, map:tex, alphaTest:.5});
+    g.traverse(o=>{ if(o.isMesh){ o.customDepthMaterial=depth; o.castShadow=true; o.userData.cs=true; }});
+    this.el.setObject3D('mesh',g);
+  }
+});
+
+// Gold tribute plaque: a thick metal slab with engraved text on both faces.
+// lines are separated by "|"; the first line is the big title
+AFRAME.registerComponent('plaque', {
+  schema:{lines:{default:'TITLE|line'}, width:{default:1.2}, height:{default:.8}, depth:{default:.06},
+          bg:{default:'#1b1406'}, ink:{default:'#ffd66b'}},
+  init(){
+    const d=this.data, c=document.createElement('canvas'); c.width=1024; c.height=Math.round(1024*d.height/d.width);
+    const g=c.getContext('2d'), W=c.width, H=c.height;
+    g.fillStyle=d.bg; g.fillRect(0,0,W,H);
+    g.strokeStyle=d.ink; g.lineWidth=14; g.strokeRect(22,22,W-44,H-44);
+    g.lineWidth=3; g.strokeRect(46,46,W-92,H-92);
+    // small Black Star at the top
+    g.fillStyle='#000'; g.strokeStyle=d.ink; g.lineWidth=3; g.beginPath();
+    for(let i=0;i<10;i++){const r=i%2?16:40,a=-Math.PI/2+i*Math.PI/5;g.lineTo(W/2+Math.cos(a)*r,105+Math.sin(a)*r);}
+    g.closePath(); g.fill(); g.stroke();
+    const L=d.lines.split('|'); g.textAlign='center'; g.fillStyle=d.ink;
+    let y=200; L.forEach((t,i)=>{
+      let fs = i===0 ? 64 : 40;
+      do { g.font=(i===0?'bold ':'')+fs+'px Georgia, serif'; fs-=2; } while(g.measureText(t).width>W-140 && fs>18);
+      g.fillText(t,W/2,y); y += i===0 ? 80 : 58;
+    });
+    const tex=new THREE.CanvasTexture(c); tex.encoding=THREE.sRGBEncoding; tex.anisotropy=4;
+    const gold=new THREE.MeshStandardMaterial({color:'#e0b83a', metalness:.95, roughness:.25});
+    const face=new THREE.MeshStandardMaterial({map:tex, metalness:.35, roughness:.4});
+    const mesh=new THREE.Mesh(new THREE.BoxGeometry(d.width,d.height,d.depth),[gold,gold,gold,gold,face,face]);
+    this.el.setObject3D('mesh',mesh);
+  }
+});
+
+// Ghana flag that waves (cloth made of many small segments)
+AFRAME.registerComponent('flag-wave', {
+  schema:{width:{default:1.2}, height:{default:.8}},
+  init(){
+    const d=this.data, c=document.createElement('canvas'); c.width=600; c.height=400;
+    const g=c.getContext('2d');
+    g.fillStyle='#ce1126'; g.fillRect(0,0,600,134);
+    g.fillStyle='#fcd116'; g.fillRect(0,133,600,134);
+    g.fillStyle='#006b3f'; g.fillRect(0,266,600,134);
+    g.fillStyle='#000'; g.beginPath();
+    for(let i=0;i<10;i++){const r=i%2?26:66,a=-Math.PI/2+i*Math.PI/5;g.lineTo(300+Math.cos(a)*r,205+Math.sin(a)*r);}
+    g.closePath(); g.fill();
+    const tex=new THREE.CanvasTexture(c); tex.encoding=THREE.sRGBEncoding;
+    this.geo=new THREE.PlaneGeometry(d.width,d.height,30,12);
+    this.base=this.geo.attributes.position.array.slice();
+    this.mesh=new THREE.Mesh(this.geo,new THREE.MeshStandardMaterial({map:tex, side:THREE.DoubleSide, roughness:.7}));
+    this.mesh.position.x=d.width/2;            // pole is at the left edge
+    this.el.setObject3D('mesh',this.mesh);
+  },
+  tick(t){
+    const p=this.geo.attributes.position, b=this.base, w=this.data.width, T=t/1000;
+    for(let i=0;i<p.count;i++){
+      const x=b[i*3]+w/2, y=b[i*3+1], k=x/w;
+      p.setZ(i, Math.sin(x*6 - T*4 + y*1.5)*0.07*k);
+    }
+    p.needsUpdate=true; this.geo.computeVertexNormals();
+  }
+});
+
+// DNA double helix with coloured base pairs
+AFRAME.registerComponent('helix', {
+  schema:{turns:{default:3}, height:{default:1.6}, radius:{default:.28}, steps:{default:36}},
+  init(){
+    const d=this.data, grp=new THREE.Group(), sg=new THREE.SphereGeometry(.035,12,12);
+    const cols=[0xff4d6d,0x4dabff,0xffd166,0x06d6a0];
+    const a=new THREE.MeshStandardMaterial({color:0x7b5cff, metalness:.3, roughness:.3});
+    const b=new THREE.MeshStandardMaterial({color:0x00c2a8, metalness:.3, roughness:.3});
+    for(let i=0;i<d.steps;i++){
+      const f=i/d.steps, ang=f*d.turns*Math.PI*2, y=f*d.height;
+      const p1=new THREE.Vector3(Math.cos(ang)*d.radius,y,Math.sin(ang)*d.radius);
+      const p2=new THREE.Vector3(-p1.x,y,-p1.z);
+      const s1=new THREE.Mesh(sg,a); s1.position.copy(p1); grp.add(s1);
+      const s2=new THREE.Mesh(sg,b); s2.position.copy(p2); grp.add(s2);
+      if(i%2===0){
+        const half=new THREE.CylinderGeometry(.012,.012,d.radius,8);
+        [[p1,cols[i%4]],[p2,cols[(i+1)%4]]].forEach(([p,c])=>{
+          const m=new THREE.Mesh(half,new THREE.MeshStandardMaterial({color:c}));
+          m.position.set(p.x/2,y,p.z/2); m.lookAt(p.x,y,p.z); m.rotateX(Math.PI/2); grp.add(m);
+        });
+      }
+    }
+    this.el.setObject3D('mesh',grp);
+  }
+});
+
+// Planet that orbits its parent (put it inside an entity with spin, or use this)
+AFRAME.registerComponent('orbit', {
+  schema:{radius:{default:.5}, speed:{default:1}, phase:{default:0}, tilt:{default:0}},
+  tick(t){
+    const a=this.data.phase + t/1000*this.data.speed, o=this.el.object3D;
+    o.position.set(Math.cos(a)*this.data.radius, Math.sin(a)*this.data.tilt, Math.sin(a)*this.data.radius);
+  }
+});
+
+// Orbit ring line on the ground plane
+AFRAME.registerComponent('orbit-line', {
+  schema:{radius:{default:.5}, color:{default:'#ffffff'}},
+  init(){
+    const pts=[]; for(let i=0;i<=64;i++){const a=i/64*Math.PI*2; pts.push(new THREE.Vector3(Math.cos(a)*this.data.radius,0,Math.sin(a)*this.data.radius));}
+    this.el.setObject3D('mesh', new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),
+      new THREE.LineBasicMaterial({color:this.data.color, transparent:true, opacity:.35})));
+  }
+});
+
+// Fast-spinning propeller
+AFRAME.registerComponent('prop', {
+  schema:{speed:{default:40}},
+  tick(t,dt){ this.el.object3D.rotation.y += this.data.speed*dt/1000; }
+});
+
+// ---------- REALISM ----------
+// Filmic tone mapping, soft shadows, a studio reflection environment for metals,
+// and light estimation: holograms get brighter/darker to match the real room.
+AFRAME.registerComponent('realism', {
+  init(){
+    const sc=this.el, go=()=>{
+      const r=sc.renderer;
+      r.toneMapping=THREE.ACESFilmicToneMapping; r.toneMappingExposure=1.05;
+      r.outputEncoding=THREE.sRGBEncoding; r.physicallyCorrectLights=false;
+      r.shadowMap.enabled=true; r.shadowMap.type=THREE.PCFSoftShadowMap;
+      // studio environment built in code (no downloads): soft box lights around a grey room
+      const room=new THREE.Scene();
+      const box=new THREE.Mesh(new THREE.BoxGeometry(10,10,10), new THREE.MeshBasicMaterial({color:0x8a8178, side:THREE.BackSide}));
+      room.add(box);
+      const panel=(w,h,c,x,y,z)=>{const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h),new THREE.MeshBasicMaterial({color:c,side:THREE.DoubleSide})); m.position.set(x,y,z); m.lookAt(0,0,0); room.add(m);};
+      panel(6,3,0xffffff,0,4.9,0); panel(3,4,0xfff1d6,4.9,1,1); panel(3,4,0xd6e6ff,-4.9,1,-1); panel(4,2,0xffe2b0,0,1,4.9);
+      const pm=new THREE.PMREMGenerator(r);
+      sc.object3D.environment=pm.fromScene(room,0.04).texture;
+      this.ready=true;
+    };
+    sc.renderer ? go() : sc.addEventListener('renderstart',go);
+    this.t=0; this.c=document.createElement('canvas'); this.c.width=this.c.height=16;
+    this.g=this.c.getContext('2d',{willReadFrequently:true}); this.light=1;
+  },
+  tick(t,dt){
+    if(!this.ready) return;
+    this.t+=dt; if(this.t<500) return; this.t=0;
+    // every mesh casts a shadow (except glowing/flat helpers)
+    this.el.object3D.traverse(o=>{ if(o.isMesh && o.userData.cs===undefined){
+      const m=Array.isArray(o.material)?o.material[0]:o.material;
+      o.userData.cs = !(m && (m.isMeshBasicMaterial || m.isShadowMaterial || m.transparent));
+      o.castShadow=o.userData.cs; }});
+    // light estimation from the camera picture
+    const v=document.querySelector('video');
+    if(v && v.readyState>=2){
+      try{ this.g.drawImage(v,0,0,16,16); const d=this.g.getImageData(0,0,16,16).data; let s=0;
+        for(let i=0;i<d.length;i+=4) s+=0.2126*d[i]+0.7152*d[i+1]+0.0722*d[i+2];
+        const lum=s/(d.length/4)/255;                        // 0 dark .. 1 bright
+        const target=THREE.MathUtils.clamp(0.55+lum*0.9, .55, 1.35);
+        this.light += (target-this.light)*0.3;
+        this.el.renderer.toneMappingExposure=1.05*this.light;
+      }catch(e){}
+    }
+  }
+});
+
+// Invisible floor on the card that only shows shadows, plus a key light that follows the card
+AFRAME.registerComponent('shadow-stage', {
+  schema:{size:{default:3}, opacity:{default:.42}},
+  init(){
+    const g=new THREE.Group();
+    const floor=new THREE.Mesh(new THREE.PlaneGeometry(this.data.size,this.data.size), new THREE.ShadowMaterial({opacity:this.data.opacity}));
+    floor.rotation.x=-Math.PI/2; floor.position.y=.003; floor.receiveShadow=true; g.add(floor);
+    const key=new THREE.DirectionalLight(0xfff4e0,1.6);
+    key.position.set(1.2,3,1.6); key.castShadow=true;
+    key.shadow.mapSize.set(1024,1024); key.shadow.bias=-0.0006; key.shadow.normalBias=0.02; key.shadow.radius=4;
+    const c=key.shadow.camera; c.left=c.bottom=-1.6; c.right=c.top=1.6; c.near=.5; c.far=7;
+    key.target.position.set(0,0,0); g.add(key); g.add(key.target);
+    g.add(new THREE.HemisphereLight(0xfff8ee,0x4a3b2a,.55));
+    this.el.setObject3D('stage',g);
+  }
+});
+
+// Procedural marble (for the Arch and the mausoleum)
+AFRAME.registerComponent('marble', {
+  schema:{base:{default:'#f3efe6'}, vein:{default:'#b9b2a4'}},
+  init(){
+    if(!AFRAME._marbleTex){
+      const c=document.createElement('canvas'); c.width=c.height=512; const g=c.getContext('2d');
+      g.fillStyle=this.data.base; g.fillRect(0,0,512,512);
+      for(let i=0;i<5000;i++){ g.fillStyle=`rgba(0,0,0,${Math.random()*.035})`; g.fillRect(Math.random()*512,Math.random()*512,2,2); }
+      g.strokeStyle=this.data.vein; g.lineCap='round';
+      for(let v=0;v<14;v++){ g.globalAlpha=.15+Math.random()*.35; g.lineWidth=.6+Math.random()*2.2; g.beginPath();
+        let x=Math.random()*512,y=0; g.moveTo(x,y);
+        while(y<512){ x+= (Math.random()-.5)*28; y+= 6+Math.random()*16; g.lineTo(x,y); } g.stroke(); }
+      g.globalAlpha=1;
+      const t=new THREE.CanvasTexture(c); t.wrapS=t.wrapT=THREE.RepeatWrapping; t.encoding=THREE.sRGBEncoding;
+      AFRAME._marbleTex=t;
+    }
+    const apply=()=>{ const m=this.el.getObject3D('mesh'); if(!m) return;
+      m.material=new THREE.MeshStandardMaterial({map:AFRAME._marbleTex, roughness:.28, metalness:0, envMapIntensity:.9}); };
+    this.el.getObject3D('mesh') ? apply() : this.el.addEventListener('object3dset',apply,{once:true});
+  }
+});
+
+// Framed photo. Shows only if the image file exists in assets/founders/ (drop the school's photos there).
+AFRAME.registerComponent('portrait', {
+  schema:{src:{default:''}, height:{default:.6}},
+  init(){
+    const el=this.el, h=this.data.height; el.object3D.visible=false;
+    const img=new Image();
+    img.onload=()=>{
+      const w=h*img.width/img.height, tex=new THREE.Texture(img); tex.needsUpdate=true; tex.encoding=THREE.sRGBEncoding;
+      const g=new THREE.Group(), gold=new THREE.MeshStandardMaterial({color:'#e0b83a', metalness:.95, roughness:.25});
+      g.add(new THREE.Mesh(new THREE.PlaneGeometry(w,h), new THREE.MeshStandardMaterial({map:tex, roughness:.6})));
+      const f=h*.07, bar=(bw,bh,x,y)=>{ const m=new THREE.Mesh(new THREE.BoxGeometry(bw,bh,.04),gold); m.position.set(x,y,0); g.add(m); };
+      bar(w+2*f,f,0,(h+f)/2); bar(w+2*f,f,0,-(h+f)/2); bar(f,h,-(w+f)/2,0); bar(f,h,(w+f)/2,0);
+      const back=new THREE.Mesh(new THREE.PlaneGeometry(w+2*f,h+2*f), new THREE.MeshStandardMaterial({color:'#1b1406'})); back.position.z=-.021; back.rotation.y=Math.PI; g.add(back);
+      el.setObject3D('mesh',g); el.object3D.visible=true;
+    };
+    img.onerror=()=>{ el.object3D.visible=false; };
+    img.src=this.data.src;
+  }
+});
+
+// Blink (antenna light / eyes)
+AFRAME.registerComponent('blink', {
+  schema:{period:{default:900}},
+  tick(t){ this.el.object3D.visible = (Math.floor(t/this.data.period)%2)===0; }
+});
+
+// simple look-at so labels face the viewer
+AFRAME.registerComponent('look-at', {
+  schema:{type:'string'},
+  tick(){
+    const cam = this.el.sceneEl.camera; if(!cam) return;
+    const p = new THREE.Vector3(); cam.getWorldPosition(p);
+    this.el.object3D.lookAt(p);
+  }
+});
+
+// Show a label at the bottom when a card is seen
+AFRAME.registerComponent('announce', {
+  schema:{type:'string'},
+  init(){
+    const box=document.getElementById('found');
+    this.el.addEventListener('markerFound',()=>{ box.textContent=this.data; box.style.opacity=1; });
+    this.el.addEventListener('markerLost', ()=>{ box.style.opacity=0; });
+  }
+});
+</script>
+
+<a-scene embedded realism vr-mode-ui="enabled:false"
+  renderer="logarithmicDepthBuffer:true; antialias:true; alpha:true; colorManagement:true"
+  arjs="sourceType:webcam; cameraParametersUrl:data/camera_para.dat; debugUIEnabled:false; detectionMode:mono_and_matrix; patternRatio:0.5; sourceWidth:1280; sourceHeight:960; displayWidth:1280; displayHeight:960;">
+
+  <a-assets>
+    <img id="crestImg" src="assets/crest.png" crossorigin="anonymous">
+  </a-assets>
+
+  <a-entity light="type:ambient; intensity:.25"></a-entity>
+  
+  <!-- ===================== CARD 1: WESLEY GIRLS' CREST ===================== -->
+  <a-marker type="pattern" url="markers/crest.patt" emitevents="true" smooth="true" smoothCount="5" smoothTolerance=".01" smoothThreshold="2"
+            announce="Wesley Girls' High School">
+    <a-entity scale=".7 .7 .7"><a-entity shadow-stage></a-entity>
+    <a-entity rise="from:all">
+      <!-- glowing base rings -->
+      <a-ring radius-inner=".62" radius-outer=".68" rotation="-90 0 0" color="#ffe14d" material="shader:flat; opacity:.9; transparent:true" spin="speed:40"></a-ring>
+      <a-ring radius-inner=".5" radius-outer=".53" rotation="-90 0 0" color="#2fbf4a" material="shader:flat; opacity:.8; transparent:true" spin="speed:-60"></a-ring>
+      <a-entity sparkles="color:#ffe14d; radius:.6; height:1.8"></a-entity>
+      <!-- hologram beam -->
+      <a-cylinder radius=".6" height="1.6" position="0 .8 0" open-ended="true"
+                  material="color:#2fbf4a; opacity:.12; transparent:true; side:double; shader:flat"></a-cylinder>
+      <!-- spinning crest -->
+      <a-entity position="0 .95 0" bob="amp:.06">
+        <a-entity thick-image="src:#crestImg; width:1.35; height:1.03; depth:.09; layers:28" spin="speed:35"></a-entity>
+      </a-entity>
+      <a-text value="WESLEY GIRLS' HIGH SCHOOL" align="center" color="#ffe14d" width="2.6" position="0 1.75 0" look-at="[camera]"></a-text>
+      <a-text value="Cape Coast  -  Est. 1836" align="center" color="#ffffff" width="1.8" position="0 1.58 0" look-at="[camera]"></a-text>
+      <a-text value="Live Pure - Speak True - Right Wrong - Follow the King" align="center" color="#9cf0aa" width="1.7" position="0 .2 .75" rotation="-30 0 0"></a-text>
+    </a-entity>
+      </a-entity>
+  </a-marker>
+
+  <!-- ===================== CARD 2: GUIDE BOT ===================== -->
+  <a-marker type="pattern" url="markers/bot.patt" emitevents="true" smooth="true" smoothCount="5" smoothTolerance=".01" smoothThreshold="2"
+            announce="Guide Bot">
+    <a-entity scale=".7 .7 .7"><a-entity shadow-stage></a-entity>
+    <a-entity rise="from:all">
+      <!-- landing pad -->
+      <a-circle radius=".75" rotation="-90 0 0" material="color:#0b3d1f; opacity:.55; transparent:true; shader:flat"></a-circle>
+      <a-ring radius-inner=".53" radius-outer=".57" rotation="-90 0 .001" position="0 .005 0" color="#ffe14d" material="shader:flat"></a-ring>
+
+      <!-- the bot walks around the pad -->
+      <a-entity walker="radius:.55; speed:.6">
+        <a-entity scale=".55 .55 .55">
+          <!-- legs -->
+          <a-entity position="-.12 .32 0" limb="1"><a-box width=".1" height=".32" depth=".1" position="0 -.16 0" color="#2f3a4a"></a-box>
+            <a-box width=".14" height=".05" depth=".18" position="0 -.32 .03" color="#ffe14d"></a-box></a-entity>
+          <a-entity position=".12 .32 0" limb="-1"><a-box width=".1" height=".32" depth=".1" position="0 -.16 0" color="#2f3a4a"></a-box>
+            <a-box width=".14" height=".05" depth=".18" position="0 -.32 .03" color="#ffe14d"></a-box></a-entity>
+          <!-- body -->
+          <a-box width=".48" height=".5" depth=".32" position="0 .58 0" color="#2fbf4a" material="metalness:.3; roughness:.4"></a-box>
+          <a-box width=".3" height=".18" depth=".02" position="0 .6 .17" color="#0b3d1f"></a-box>
+          <a-text value="GUIDE" align="center" color="#ffe14d" width="1" position="0 .6 .185"></a-text>
+          <!-- arms: left swings with walk, right waves -->
+          <a-entity position="-.3 .78 0" limb="-1"><a-box width=".09" height=".36" depth=".09" position="0 -.17 0" color="#e8e8e8"></a-box></a-entity>
+          <a-entity position=".3 .78 0" animation="property:rotation; from:0 0 20; to:0 0 150; dir:alternate; loop:true; dur:600; easing:easeInOutSine">
+            <a-box width=".09" height=".36" depth=".09" position="0 -.17 0" color="#e8e8e8"></a-box></a-entity>
+          <!-- head -->
+          <a-box width=".4" height=".3" depth=".3" position="0 1.0 0" color="#e8e8e8" material="metalness:.3; roughness:.3"></a-box>
+          <a-box width=".32" height=".17" depth=".02" position="0 1.0 .155" color="#101820"></a-box>
+          <a-entity blink="period:1800">
+            <a-circle radius=".035" position="-.07 1.01 .167" color="#36f7ff" material="shader:flat"></a-circle>
+            <a-circle radius=".035" position=".07 1.01 .167" color="#36f7ff" material="shader:flat"></a-circle>
+          </a-entity>
+          <!-- antenna -->
+          <a-cylinder radius=".012" height=".16" position="0 1.23 0" color="#999"></a-cylinder>
+          <a-sphere radius=".04" position="0 1.33 0" color="#ff3b3b" material="shader:flat" blink="period:500"></a-sphere>
+          <!-- speech bubble -->
+          <a-entity position="0 1.65 0" look-at="[camera]">
+            <a-plane width="1.5" height=".32" color="#ffffff" material="opacity:.92; transparent:true; shader:flat"></a-plane>
+            <a-text value="Akwaaba! Welcome to the STEM Festival!" align="center" color="#0b3d1f" width="1.4" position="0 0 .01"></a-text>
+          </a-entity>
+        </a-entity>
+      </a-entity>
+    </a-entity>
+      </a-entity>
+  </a-marker>
+
+  <!-- ===================== CARD 3: INDEPENDENCE ARCH ===================== -->
+  <a-marker type="pattern" url="markers/arch.patt" emitevents="true" smooth="true" smoothCount="5" smoothTolerance=".01" smoothThreshold="2"
+            announce="Independence Arch, Accra">
+    <a-entity scale=".7 .7 .7"><a-entity shadow-stage></a-entity>
+    <!-- the arch grows up out of the card -->
+    <a-entity rise="from:y; dur:2200">
+      <!-- plinth -->
+      <a-box width="1.5" height=".06" depth=".5" position="0 .03 0" color="#d9d4c7"></a-box>
+      <!-- pillars -->
+      <a-box width=".38" height=".95" depth=".4" position="-.5 .53 0" color="#f2efe6" marble></a-box>
+      <a-box width=".38" height=".95" depth=".4" position=".5 .53 0" color="#f2efe6" marble></a-box>
+      <!-- top beam -->
+      <a-box width="1.4" height=".3" depth=".42" position="0 1.15 0" color="#f2efe6" marble></a-box>
+      <a-box width="1.46" height=".05" depth=".46" position="0 1.0 0" color="#d9d4c7"></a-box>
+      <!-- inscription band -->
+      <a-text value="AD 1957   FREEDOM AND JUSTICE" align="center" color="#7a5a12" width="1.6" position="0 1.15 .215"></a-text>
+      <a-text value="AD 1957   FREEDOM AND JUSTICE" align="center" color="#7a5a12" width="1.6" position="0 1.15 -.215" rotation="0 180 0"></a-text>
+      <!-- Black Star on top -->
+      <a-entity position="0 1.52 0" bob="amp:.03; speed:2">
+        <a-entity star="outer:.2; inner:.085; depth:.05; color:#111111; emissive:#1a1400" spin="speed:45"></a-entity>
+      </a-entity>
+    </a-entity>
+    <!-- flag colours sweeping around the base -->
+    <a-ring radius-inner=".78" radius-outer=".82" rotation="-90 0 0" position="0 .01 0" color="#ce1126" material="shader:flat"></a-ring>
+    <a-ring radius-inner=".83" radius-outer=".87" rotation="-90 0 0" position="0 .01 0" color="#fcd116" material="shader:flat"></a-ring>
+    <a-ring radius-inner=".88" radius-outer=".92" rotation="-90 0 0" position="0 .01 0" color="#006b3f" material="shader:flat"></a-ring>
+    <a-entity sparkles="color:#fcd116; radius:.9; height:1.9; count:60"></a-entity>
+    <a-text value="INDEPENDENCE ARCH" align="center" color="#fcd116" width="2.4" position="0 2.0 0" look-at="[camera]"></a-text>
+    <a-text value="Black Star Square, Accra" align="center" color="#ffffff" width="1.6" position="0 1.84 0" look-at="[camera]"></a-text>
+      </a-entity>
+  </a-marker>
+
+  <!-- ===================== CARD 4: THE BIG SIX ===================== -->
+  <a-marker type="pattern" url="markers/bigsix.patt" emitevents="true" smooth="true" smoothCount="5" smoothTolerance=".01" smoothThreshold="2"
+            announce="The Big Six - Founders' Day, 4 August">
+    <a-entity scale=".7 .7 .7"><a-entity shadow-stage></a-entity>
+    <a-entity rise="from:y; dur:2000">
+      <a-cylinder radius=".85" height=".05" position="0 .025 0" color="#2a2a2a" material="metalness:.4; roughness:.5"></a-cylinder>
+      <a-ring radius-inner=".8" radius-outer=".85" rotation="-90 0 0" position="0 .052 0" color="#c9a227" material="shader:flat"></a-ring>
+      <!-- six gold pillars, one per founder, each topped with a Black Star -->
+      <a-entity spin="speed:12">
+        <a-entity rotation="0 0 0"><a-entity position="0 0 .62">
+          <a-cylinder radius=".07" height=".8" position="0 .45 0" color="#e0b83a" material="metalness:.95; roughness:.25"></a-cylinder>
+          <a-entity star="outer:.09; inner:.038; depth:.025; color:#111" position="0 .93 0" spin="speed:90"></a-entity>
+          <a-text value="Kwame Nkrumah" align="center" color="#ffe14d" width="1.3" position="0 1.1 0" look-at="[camera]"></a-text>
+          <a-entity portrait="src:assets/founders/nkrumah.jpg; height:.3" position="0 1.38 0" look-at="[camera]"></a-entity></a-entity></a-entity>
+        <a-entity rotation="0 60 0"><a-entity position="0 0 .62">
+          <a-cylinder radius=".07" height=".8" position="0 .45 0" color="#e0b83a" material="metalness:.95; roughness:.25"></a-cylinder>
+          <a-entity star="outer:.09; inner:.038; depth:.025; color:#111" position="0 .93 0" spin="speed:90"></a-entity>
+          <a-text value="J. B. Danquah" align="center" color="#ffe14d" width="1.3" position="0 1.1 0" look-at="[camera]"></a-text>
+          <a-entity portrait="src:assets/founders/danquah.jpg; height:.3" position="0 1.38 0" look-at="[camera]"></a-entity></a-entity></a-entity>
+        <a-entity rotation="0 120 0"><a-entity position="0 0 .62">
+          <a-cylinder radius=".07" height=".8" position="0 .45 0" color="#e0b83a" material="metalness:.95; roughness:.25"></a-cylinder>
+          <a-entity star="outer:.09; inner:.038; depth:.025; color:#111" position="0 .93 0" spin="speed:90"></a-entity>
+          <a-text value="Edward Akufo-Addo" align="center" color="#ffe14d" width="1.3" position="0 1.1 0" look-at="[camera]"></a-text>
+          <a-entity portrait="src:assets/founders/akufo-addo.jpg; height:.3" position="0 1.38 0" look-at="[camera]"></a-entity></a-entity></a-entity>
+        <a-entity rotation="0 180 0"><a-entity position="0 0 .62">
+          <a-cylinder radius=".07" height=".8" position="0 .45 0" color="#e0b83a" material="metalness:.95; roughness:.25"></a-cylinder>
+          <a-entity star="outer:.09; inner:.038; depth:.025; color:#111" position="0 .93 0" spin="speed:90"></a-entity>
+          <a-text value="Ako Adjei" align="center" color="#ffe14d" width="1.3" position="0 1.1 0" look-at="[camera]"></a-text>
+          <a-entity portrait="src:assets/founders/ako-adjei.jpg; height:.3" position="0 1.38 0" look-at="[camera]"></a-entity></a-entity></a-entity>
+        <a-entity rotation="0 240 0"><a-entity position="0 0 .62">
+          <a-cylinder radius=".07" height=".8" position="0 .45 0" color="#e0b83a" material="metalness:.95; roughness:.25"></a-cylinder>
+          <a-entity star="outer:.09; inner:.038; depth:.025; color:#111" position="0 .93 0" spin="speed:90"></a-entity>
+          <a-text value="William Ofori-Atta" align="center" color="#ffe14d" width="1.3" position="0 1.1 0" look-at="[camera]"></a-text>
+          <a-entity portrait="src:assets/founders/ofori-atta.jpg; height:.3" position="0 1.38 0" look-at="[camera]"></a-entity></a-entity></a-entity>
+        <a-entity rotation="0 300 0"><a-entity position="0 0 .62">
+          <a-cylinder radius=".07" height=".8" position="0 .45 0" color="#e0b83a" material="metalness:.95; roughness:.25"></a-cylinder>
+          <a-entity star="outer:.09; inner:.038; depth:.025; color:#111" position="0 .93 0" spin="speed:90"></a-entity>
+          <a-text value="Obetsebi-Lamptey" align="center" color="#ffe14d" width="1.3" position="0 1.1 0" look-at="[camera]"></a-text>
+          <a-entity portrait="src:assets/founders/obetsebi-lamptey.jpg; height:.3" position="0 1.38 0" look-at="[camera]"></a-entity></a-entity></a-entity>
+      </a-entity>
+      <!-- big central Black Star -->
+      <a-entity position="0 .75 0" bob="amp:.05">
+        <a-entity star="outer:.22; inner:.09; depth:.06; color:#111; emissive:#140f00" spin="speed:-40"></a-entity>
+      </a-entity>
+      <a-entity sparkles="color:#ffd66b; radius:.8; height:1.6; count:60"></a-entity>
+    </a-entity>
+    <a-text value="THE BIG SIX" align="center" color="#ffd66b" width="2.6" position="0 1.6 0" look-at="[camera]"></a-text>
+    <a-text value="Honoured on Founders' Day - 4 August" align="center" color="#ffffff" width="1.6" position="0 1.44 0" look-at="[camera]"></a-text>
+      </a-entity>
+  </a-marker>
+
+  <!-- ===================== CARD 5: KWAME NKRUMAH TRIBUTE ===================== -->
+  <a-marker type="pattern" url="markers/nkrumah.patt" emitevents="true" smooth="true" smoothCount="5" smoothTolerance=".01" smoothThreshold="2"
+            announce="Osagyefo Dr. Kwame Nkrumah">
+    <a-entity scale=".7 .7 .7"><a-entity shadow-stage></a-entity>
+    <a-entity rise="from:y; dur:2200">
+      <!-- water basin around the mausoleum -->
+      <a-box width="1.5" height=".04" depth="1.5" position="0 .02 0" color="#e8e2d0"></a-box>
+      <a-box width="1.3" height=".045" depth="1.3" position="0 .025 0" color="#3fa9f5" material="opacity:.75; transparent:true; metalness:.2; roughness:.1"></a-box>
+      <a-box width=".5" height=".08" depth=".5" position="0 .07 0" color="#f4f1e8" marble></a-box>
+      <!-- tapering marble mausoleum, Black Star on top -->
+      <a-cone radius-bottom=".2" radius-top=".11" height=".95" segments-radial="4" position="0 .585 0" rotation="0 45 0" color="#f6f3ea" marble></a-cone>
+      <a-cone radius-bottom=".12" radius-top=".08" height=".05" segments-radial="4" position="0 1.08 0" rotation="0 45 0" color="#e0b83a" material="metalness:.95; roughness:.25"></a-cone>
+      <a-entity star="outer:.1; inner:.042; depth:.03; color:#111" position="0 1.2 0" spin="speed:50"></a-entity>
+      <!-- fountain jets in the four corners -->
+      <a-entity position=".5 0 .5" sparkles="color:#bfe6ff; radius:.04; height:.35; count:25"></a-entity>
+      <a-entity position="-.5 0 .5" sparkles="color:#bfe6ff; radius:.04; height:.35; count:25"></a-entity>
+      <a-entity position=".5 0 -.5" sparkles="color:#bfe6ff; radius:.04; height:.35; count:25"></a-entity>
+      <a-entity position="-.5 0 -.5" sparkles="color:#bfe6ff; radius:.04; height:.35; count:25"></a-entity>
+    </a-entity>
+    <a-entity portrait="src:assets/founders/nkrumah.jpg; height:.7" position="-.85 1.0 0" look-at="[camera]"></a-entity>
+    <!-- floating tribute plaque -->
+    <a-entity position="0 1.75 0" bob="amp:.04" look-at="[camera]">
+      <a-entity plaque="lines:OSAGYEFO DR. KWAME NKRUMAH|1909 - 1972|First Prime Minister and President of Ghana|Declared independence at the Old Polo Grounds|on 6 March 1957|Memorial Park opened there in 1992; width:1.3; height:.8"></a-entity>
+    </a-entity>
+      </a-entity>
+  </a-marker>
+
+  <!-- ===================== CARD 6: J. J. RAWLINGS TRIBUTE ===================== -->
+  <a-marker type="pattern" url="markers/rawlings.patt" emitevents="true" smooth="true" smoothCount="5" smoothTolerance=".01" smoothThreshold="2"
+            announce="Flt. Lt. Jerry John Rawlings">
+    <a-entity scale=".7 .7 .7"><a-entity shadow-stage></a-entity>
+    <a-entity rise="from:all">
+      <a-cylinder radius=".7" height=".04" position="0 .02 0" color="#2a2a2a"></a-cylinder>
+      <a-ring radius-inner=".64" radius-outer=".7" rotation="-90 0 0" position="0 .042 0" color="#c9a227" material="shader:flat"></a-ring>
+      <!-- plaque on a pedestal -->
+      <a-box width=".3" height=".55" depth=".3" position="0 .32 0" color="#3a3a3a" material="metalness:.3; roughness:.5"></a-box>
+      <a-entity position="0 1.0 0" bob="amp:.04">
+        <a-entity plaque="lines:FLT. LT. JERRY JOHN RAWLINGS|1947 - 2020|Led Ghana in 1979 and from 1981 to 2001|First President of the Fourth Republic|1993 - 2001; width:1.3; height:.72" spin="speed:25"></a-entity>
+      </a-entity>
+      <a-entity portrait="src:assets/founders/rawlings.jpg; height:.6" position="0 1.95 0" look-at="[camera]"></a-entity>
+      <!-- an air force jet circling, for the former fighter pilot -->
+      <a-entity spin="speed:-70" position="0 1.55 0">
+        <a-entity position=".75 0 0" rotation="0 0 -25">
+          <a-cone radius-bottom=".05" radius-top=".0" height=".32" rotation="90 0 0" position="0 0 .05" color="#cfd6dc" material="metalness:.6; roughness:.3"></a-cone>
+          <a-box width=".36" height=".012" depth=".12" position="0 0 -.02" color="#9aa6b0"></a-box>
+          <a-box width=".012" height=".09" depth=".07" position="0 .05 -.09" color="#9aa6b0"></a-box>
+          <a-sphere radius=".025" position="0 0 -.12" color="#ff8a3d" material="shader:flat" blink="period:120"></a-sphere>
+        </a-entity>
+      </a-entity>
+    </a-entity>
+      </a-entity>
+  </a-marker>
+
+  <!-- ===================== CARD 7: GHANA FLAG ===================== -->
+  <a-marker type="pattern" url="markers/flag.patt" emitevents="true" smooth="true" smoothCount="5" smoothTolerance=".01" smoothThreshold="2"
+            announce="The Ghana Flag">
+    <a-entity scale=".7 .7 .7"><a-entity shadow-stage></a-entity>
+    <a-entity rise="from:y; dur:1800">
+      <a-cylinder radius=".25" height=".06" position="-.5 .03 0" color="#d9d4c7"></a-cylinder>
+      <a-cylinder radius=".02" height="1.8" position="-.5 .9 0" color="#c0c0c0" material="metalness:.95; roughness:.22"></a-cylinder>
+      <a-sphere radius=".045" position="-.5 1.82 0" color="#e0b83a" material="metalness:.95; roughness:.22"></a-sphere>
+      <a-entity position="-.5 1.38 0" flag-wave="width:1.2; height:.8"></a-entity>
+    </a-entity>
+    <a-text value="RED - GOLD - GREEN - BLACK STAR" align="center" color="#fcd116" width="1.8" position="0 .25 .7" rotation="-30 0 0"></a-text>
+    <a-text value="Designed by Theodosia Okoh, 1957" align="center" color="#ffffff" width="1.4" position="0 .12 .8" rotation="-30 0 0"></a-text>
+      </a-entity>
+  </a-marker>
+
+  <!-- ===================== CARD 8: DNA ===================== -->
+  <a-marker type="pattern" url="markers/dna.patt" emitevents="true" smooth="true" smoothCount="5" smoothTolerance=".01" smoothThreshold="2"
+            announce="DNA - the code of life">
+    <a-entity scale=".7 .7 .7"><a-entity shadow-stage></a-entity>
+    <a-entity rise="from:y; dur:1600">
+      <a-ring radius-inner=".42" radius-outer=".46" rotation="-90 0 0" color="#7b5cff" material="shader:flat" spin="speed:50"></a-ring>
+      <a-entity helix="turns:3; height:1.5; radius:.26; steps:40" position="0 .1 0" spin="speed:40"></a-entity>
+      <a-entity sparkles="color:#9be7ff; radius:.45; height:1.7; count:50"></a-entity>
+    </a-entity>
+    <a-text value="DNA DOUBLE HELIX" align="center" color="#9be7ff" width="2.2" position="0 1.85 0" look-at="[camera]"></a-text>
+    <a-text value="A - T  and  G - C base pairs" align="center" color="#ffffff" width="1.5" position="0 1.7 0" look-at="[camera]"></a-text>
+      </a-entity>
+  </a-marker>
+
+  <!-- ===================== CARD 9: SOLAR SYSTEM ===================== -->
+  <a-marker type="pattern" url="markers/solar.patt" emitevents="true" smooth="true" smoothCount="5" smoothTolerance=".01" smoothThreshold="2"
+            announce="Our Solar System">
+    <a-entity scale=".7 .7 .7"><a-entity shadow-stage></a-entity>
+    <a-entity rise="from:all" position="0 .55 0">
+      <a-sphere radius=".16" color="#ffb703" material="shader:flat"></a-sphere>
+      <a-sphere radius=".2" color="#ffd166" material="shader:flat; opacity:.25; transparent:true"></a-sphere>
+      <a-entity orbit-line="radius:.28"></a-entity>
+      <a-entity orbit-line="radius:.38"></a-entity>
+      <a-entity orbit-line="radius:.5"></a-entity>
+      <a-entity orbit-line="radius:.62"></a-entity>
+      <a-entity orbit-line="radius:.8"></a-entity>
+      <a-entity orbit-line="radius:.98"></a-entity>
+      <a-sphere radius=".025" color="#b0a99f" orbit="radius:.28; speed:2.4"></a-sphere>
+      <a-sphere radius=".04" color="#e9c46a" orbit="radius:.38; speed:1.7; phase:1"></a-sphere>
+      <a-entity orbit="radius:.5; speed:1.3; phase:2">
+        <a-sphere radius=".045" color="#2a9df4"></a-sphere>
+        <a-sphere radius=".012" color="#dddddd" orbit="radius:.08; speed:5"></a-sphere>
+      </a-entity>
+      <a-sphere radius=".035" color="#e76f51" orbit="radius:.62; speed:1; phase:3"></a-sphere>
+      <a-sphere radius=".09" color="#d4a373" orbit="radius:.8; speed:.6; phase:4"></a-sphere>
+      <a-entity orbit="radius:.98; speed:.45; phase:5">
+        <a-sphere radius=".075" color="#e9d8a6"></a-sphere>
+        <a-ring radius-inner=".1" radius-outer=".15" rotation="-70 0 0" color="#cbb682" material="side:double"></a-ring>
+      </a-entity>
+    </a-entity>
+    <a-text value="OUR SOLAR SYSTEM" align="center" color="#ffd166" width="2.2" position="0 1.45 0" look-at="[camera]"></a-text>
+      </a-entity>
+  </a-marker>
+
+  <!-- ===================== CARD 10: DRONE BOT ===================== -->
+  <a-marker type="pattern" url="markers/drone.patt" emitevents="true" smooth="true" smoothCount="5" smoothTolerance=".01" smoothThreshold="2"
+            announce="Drone Bot">
+    <a-entity scale=".7 .7 .7"><a-entity shadow-stage></a-entity>
+    <a-circle radius=".45" rotation="-90 0 0" material="color:#0b3d1f; opacity:.5; transparent:true; shader:flat"></a-circle>
+    <a-text value="H" align="center" color="#ffe14d" width="4" rotation="-90 0 0" position="0 .01 0"></a-text>
+    <!-- hovers and flies circles over its landing pad -->
+    <a-entity rise="from:all">
+      <a-entity position="0 .8 0">
+        <a-entity walker="radius:.35; speed:.9" >
+          <a-entity rotation="0 90 0" bob="amp:.04; speed:3">
+            <a-box width=".22" height=".07" depth=".22" color="#2fbf4a" material="metalness:.4; roughness:.35"></a-box>
+            <a-box width=".12" height=".05" depth=".12" position="0 .05 0" color="#e8e8e8"></a-box>
+            <a-sphere radius=".03" position="0 0 .12" color="#36f7ff" material="shader:flat" blink="period:400"></a-sphere>
+            <a-box width=".6" height=".02" depth=".03" rotation="0 45 0" color="#2f3a4a"></a-box>
+            <a-box width=".6" height=".02" depth=".03" rotation="0 -45 0" color="#2f3a4a"></a-box>
+            <a-entity position=".21 .03 .21"><a-cylinder radius=".02" height=".04" color="#222"></a-cylinder><a-box width=".22" height=".005" depth=".03" position="0 .025 0" color="#ffe14d" prop="speed:45"></a-box></a-entity>
+            <a-entity position="-.21 .03 .21"><a-cylinder radius=".02" height=".04" color="#222"></a-cylinder><a-box width=".22" height=".005" depth=".03" position="0 .025 0" color="#ffe14d" prop="speed:-45"></a-box></a-entity>
+            <a-entity position=".21 .03 -.21"><a-cylinder radius=".02" height=".04" color="#222"></a-cylinder><a-box width=".22" height=".005" depth=".03" position="0 .025 0" color="#ffe14d" prop="speed:-45"></a-box></a-entity>
+            <a-entity position="-.21 .03 -.21"><a-cylinder radius=".02" height=".04" color="#222"></a-cylinder><a-box width=".22" height=".005" depth=".03" position="0 .025 0" color="#ffe14d" prop="speed:45"></a-box></a-entity>
+            <a-sphere radius=".02" position=".21 -.03 .21" color="#ff3b3b" material="shader:flat" blink="period:300"></a-sphere>
+            <a-sphere radius=".02" position="-.21 -.03 .21" color="#3bff6b" material="shader:flat" blink="period:300"></a-sphere>
+          </a-entity>
+        </a-entity>
+      </a-entity>
+    </a-entity>
+    <a-text value="DRONE BOT" align="center" color="#ffe14d" width="2.2" position="0 1.45 0" look-at="[camera]"></a-text>
+    <a-text value="4 propellers - 2 spin left, 2 spin right" align="center" color="#ffffff" width="1.5" position="0 1.3 0" look-at="[camera]"></a-text>
+      </a-entity>
+  </a-marker>
+
+  <!-- ===================== ANATOMY: HUMAN HEART ===================== -->
+  <a-marker type="pattern" url="markers/heart.patt" emitevents="true" smooth="true" smoothCount="5" smoothTolerance=".01" smoothThreshold="2"
+            announce="Human Heart - tap the screen to hold it open">
+    <a-entity scale=".7 .7 .7"><a-entity shadow-stage></a-entity>
+      <a-entity open-close rise="from:all">
+        <a-entity anatomy="kind:heart" position="0 0.72 0">
+          <a-entity oc-label position="-0.62 0.38 0.25" look-at="[camera]"><a-plane width="0.42" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Right atrium" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+          <a-entity oc-label position="-0.55 -0.25 0.3" look-at="[camera]"><a-plane width="0.50" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Right ventricle" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+          <a-entity oc-label position="0.62 0.38 0.2" look-at="[camera]"><a-plane width="0.39" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Left atrium" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+          <a-entity oc-label position="0.55 -0.28 0.25" look-at="[camera]"><a-plane width="0.47" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Left ventricle" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+          <a-entity oc-label position="0.35 0.85 0" look-at="[camera]"><a-plane width="0.34" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Aorta" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+        </a-entity>
+      </a-entity>
+      <a-text value="HUMAN HEART" align="center" color="#ff8fa3" width="2.4" position="0 2.05 0" look-at="[camera]"></a-text>
+      <a-text value="Four chambers pump blood around the body" align="center" color="#ffffff" width="1.6" position="0 1.88 0" look-at="[camera]"></a-text>
+    </a-entity>
+  </a-marker>
+  <!-- ===================== ANATOMY: HUMAN BRAIN ===================== -->
+  <a-marker type="pattern" url="markers/brain.patt" emitevents="true" smooth="true" smoothCount="5" smoothTolerance=".01" smoothThreshold="2"
+            announce="Human Brain - tap the screen to hold it open">
+    <a-entity scale=".7 .7 .7"><a-entity shadow-stage></a-entity>
+      <a-entity open-close rise="from:all">
+        <a-entity anatomy="kind:brain" position="0 0.72 0">
+          <a-entity oc-label position="-0.75 0.5 0" look-at="[camera]"><a-plane width="0.50" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Left hemisphere" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+          <a-entity oc-label position="0.75 0.5 0" look-at="[camera]"><a-plane width="0.53" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Right hemisphere" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+          <a-entity oc-label position="0 0.62 0.15" look-at="[camera]"><a-plane width="0.50" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Corpus callosum" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+          <a-entity oc-label position="0 -0.3 -0.62" look-at="[camera]"><a-plane width="0.36" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Cerebellum" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+          <a-entity oc-label position="0.3 -0.62 -0.2" look-at="[camera]"><a-plane width="0.36" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Brain stem" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+        </a-entity>
+      </a-entity>
+      <a-text value="HUMAN BRAIN" align="center" color="#ff8fa3" width="2.4" position="0 2.05 0" look-at="[camera]"></a-text>
+      <a-text value="Left and right hemispheres" align="center" color="#ffffff" width="1.6" position="0 1.88 0" look-at="[camera]"></a-text>
+    </a-entity>
+  </a-marker>
+  <!-- ===================== ANATOMY: HUMAN EYE ===================== -->
+  <a-marker type="pattern" url="markers/eye.patt" emitevents="true" smooth="true" smoothCount="5" smoothTolerance=".01" smoothThreshold="2"
+            announce="Human Eye - tap the screen to hold it open">
+    <a-entity scale=".7 .7 .7"><a-entity shadow-stage></a-entity>
+      <a-entity open-close rise="from:all">
+        <a-entity anatomy="kind:eye" position="0 0.72 0">
+          <a-entity oc-label position="0 0.28 0.62" look-at="[camera]"><a-plane width="0.34" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Cornea" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+          <a-entity oc-label position="0 0 0.5" look-at="[camera]"><a-plane width="0.34" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Lens" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+          <a-entity oc-label position="0 -0.3 0.55" look-at="[camera]"><a-plane width="0.34" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Iris" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+          <a-entity oc-label position="0 0.52 -0.1" look-at="[camera]"><a-plane width="0.34" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Retina" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+          <a-entity oc-label position="0 -0.3 -0.72" look-at="[camera]"><a-plane width="0.39" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Optic nerve" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+        </a-entity>
+      </a-entity>
+      <a-text value="HUMAN EYE" align="center" color="#ff8fa3" width="2.4" position="0 2.05 0" look-at="[camera]"></a-text>
+      <a-text value="How we see" align="center" color="#ffffff" width="1.6" position="0 1.88 0" look-at="[camera]"></a-text>
+    </a-entity>
+  </a-marker>
+  <!-- ===================== ANATOMY: KIDNEY ===================== -->
+  <a-marker type="pattern" url="markers/kidney.patt" emitevents="true" smooth="true" smoothCount="5" smoothTolerance=".01" smoothThreshold="2"
+            announce="Kidney - tap the screen to hold it open">
+    <a-entity scale=".7 .7 .7"><a-entity shadow-stage></a-entity>
+      <a-entity open-close rise="from:all">
+        <a-entity anatomy="kind:kidney" position="0 0.72 0">
+          <a-entity oc-label position="-0.05 0.68 0.25" look-at="[camera]"><a-plane width="0.34" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Cortex" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+          <a-entity oc-label position="0.0 -0.68 0.25" look-at="[camera]"><a-plane width="0.34" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Medulla" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+          <a-entity oc-label position="-0.55 0.32 0.2" look-at="[camera]"><a-plane width="0.42" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Renal pelvis" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+          <a-entity oc-label position="-0.45 -0.8 0.05" look-at="[camera]"><a-plane width="0.34" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Ureter" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+          <a-entity oc-label position="-0.85 0.02 0" look-at="[camera]"><a-plane width="0.50" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Artery and vein" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+        </a-entity>
+      </a-entity>
+      <a-text value="KIDNEY" align="center" color="#ff8fa3" width="2.4" position="0 2.05 0" look-at="[camera]"></a-text>
+      <a-text value="Filters blood and makes urine" align="center" color="#ffffff" width="1.6" position="0 1.88 0" look-at="[camera]"></a-text>
+    </a-entity>
+  </a-marker>
+  <!-- ===================== ANATOMY: MOLAR TOOTH ===================== -->
+  <a-marker type="pattern" url="markers/tooth.patt" emitevents="true" smooth="true" smoothCount="5" smoothTolerance=".01" smoothThreshold="2"
+            announce="Molar Tooth - tap the screen to hold it open">
+    <a-entity scale=".7 .7 .7"><a-entity shadow-stage></a-entity>
+      <a-entity open-close rise="from:all">
+        <a-entity anatomy="kind:tooth" position="0 0.72 0">
+          <a-entity oc-label position="0 0.66 0.25" look-at="[camera]"><a-plane width="0.34" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Enamel" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+          <a-entity oc-label position="0.5 0.15 0.25" look-at="[camera]"><a-plane width="0.34" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Dentin" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+          <a-entity oc-label position="0.5 0.4 0.25" look-at="[camera]"><a-plane width="0.34" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Pulp" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+          <a-entity oc-label position="0.42 -0.42 0.25" look-at="[camera]"><a-plane width="0.36" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Root canal" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+        </a-entity>
+      </a-entity>
+      <a-text value="MOLAR TOOTH" align="center" color="#ff8fa3" width="2.4" position="0 2.05 0" look-at="[camera]"></a-text>
+      <a-text value="Inside a tooth" align="center" color="#ffffff" width="1.6" position="0 1.88 0" look-at="[camera]"></a-text>
+    </a-entity>
+  </a-marker>
+  <!-- ===================== ANATOMY: ANIMAL CELL ===================== -->
+  <a-marker type="pattern" url="markers/cell.patt" emitevents="true" smooth="true" smoothCount="5" smoothTolerance=".01" smoothThreshold="2"
+            announce="Animal Cell - tap the screen to hold it open">
+    <a-entity scale=".7 .7 .7"><a-entity shadow-stage></a-entity>
+      <a-entity open-close rise="from:all">
+        <a-entity anatomy="kind:cell" position="0 0.72 0">
+          <a-entity oc-label position="0 0.62 0" look-at="[camera]"><a-plane width="0.34" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Nucleus" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+          <a-entity oc-label position="0 -0.6 0" look-at="[camera]"><a-plane width="0.42" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Mitochondria" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+          <a-entity oc-label position="0.95 0.5 0" look-at="[camera]"><a-plane width="0.44" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Cell membrane" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+          <a-entity oc-label position="-0.95 0.5 0" look-at="[camera]"><a-plane width="0.36" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Golgi body" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+        </a-entity>
+      </a-entity>
+      <a-text value="ANIMAL CELL" align="center" color="#ff8fa3" width="2.4" position="0 2.05 0" look-at="[camera]"></a-text>
+      <a-text value="The building block of life" align="center" color="#ffffff" width="1.6" position="0 1.88 0" look-at="[camera]"></a-text>
+    </a-entity>
+  </a-marker>
+  <!-- ===================== ANATOMY: HUMAN LUNGS ===================== -->
+  <a-marker type="pattern" url="markers/lungs.patt" emitevents="true" smooth="true" smoothCount="5" smoothTolerance=".01" smoothThreshold="2"
+            announce="Human Lungs - tap the screen to hold it open">
+    <a-entity scale=".7 .7 .7"><a-entity shadow-stage></a-entity>
+      <a-entity open-close rise="from:all">
+        <a-entity anatomy="kind:lungs" position="0 0.72 0">
+          <a-entity oc-label position="0.25 0.82 0" look-at="[camera]"><a-plane width="0.34" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Trachea" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+          <a-entity oc-label position="0 0.15 0.3" look-at="[camera]"><a-plane width="0.34" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Bronchi" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+          <a-entity oc-label position="-0.85 0.1 0" look-at="[camera]"><a-plane width="0.36" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Right lung" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+          <a-entity oc-label position="0.85 0.1 0" look-at="[camera]"><a-plane width="0.34" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Left lung" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+          <a-entity oc-label position="0 -0.62 0.35" look-at="[camera]"><a-plane width="0.34" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Diaphragm" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+        </a-entity>
+      </a-entity>
+      <a-text value="HUMAN LUNGS" align="center" color="#ff8fa3" width="2.4" position="0 2.05 0" look-at="[camera]"></a-text>
+      <a-text value="Breathing in and out" align="center" color="#ffffff" width="1.6" position="0 1.88 0" look-at="[camera]"></a-text>
+    </a-entity>
+  </a-marker>
+  <!-- ===================== ANATOMY: HUMAN SKULL ===================== -->
+  <a-marker type="pattern" url="markers/skull.patt" emitevents="true" smooth="true" smoothCount="5" smoothTolerance=".01" smoothThreshold="2"
+            announce="Human Skull - tap the screen to hold it open">
+    <a-entity scale=".7 .7 .7"><a-entity shadow-stage></a-entity>
+      <a-entity open-close rise="from:all">
+        <a-entity anatomy="kind:skull" position="0 0.72 0">
+          <a-entity oc-label position="0 1.0 0" look-at="[camera]"><a-plane width="0.34" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Cranium" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+          <a-entity oc-label position="0.5 0.35 0.1" look-at="[camera]"><a-plane width="0.34" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Brain" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+          <a-entity oc-label position="0.45 -0.55 0.25" look-at="[camera]"><a-plane width="0.47" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Mandible (jaw)" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+          <a-entity oc-label position="-0.45 -0.35 0.3" look-at="[camera]"><a-plane width="0.34" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Teeth" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+        </a-entity>
+      </a-entity>
+      <a-text value="HUMAN SKULL" align="center" color="#ff8fa3" width="2.4" position="0 2.05 0" look-at="[camera]"></a-text>
+      <a-text value="Protects the brain" align="center" color="#ffffff" width="1.6" position="0 1.88 0" look-at="[camera]"></a-text>
+    </a-entity>
+  </a-marker>
+  <!-- ===================== ANATOMY: HUMAN SKIN ===================== -->
+  <a-marker type="pattern" url="markers/skin.patt" emitevents="true" smooth="true" smoothCount="5" smoothTolerance=".01" smoothThreshold="2"
+            announce="Human Skin - tap the screen to hold it open">
+    <a-entity scale=".7 .7 .7"><a-entity shadow-stage></a-entity>
+      <a-entity open-close rise="from:all">
+        <a-entity anatomy="kind:skin" position="0 0.15 0">
+          <a-entity oc-label position="0.72 1.12 0" look-at="[camera]"><a-plane width="0.34" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Epidermis" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+          <a-entity oc-label position="0.72 0.68 0" look-at="[camera]"><a-plane width="0.34" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Dermis" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+          <a-entity oc-label position="0.72 0.15 0" look-at="[camera]"><a-plane width="0.34" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Fat layer" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+          <a-entity oc-label position="-0.6 0.95 0" look-at="[camera]"><a-plane width="0.44" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Hair follicle" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+          <a-entity oc-label position="0.3 0.95 0.5" look-at="[camera]"><a-plane width="0.39" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Sweat gland" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+        </a-entity>
+      </a-entity>
+      <a-text value="HUMAN SKIN" align="center" color="#ff8fa3" width="2.4" position="0 2.05 0" look-at="[camera]"></a-text>
+      <a-text value="Three layers of skin" align="center" color="#ffffff" width="1.6" position="0 1.88 0" look-at="[camera]"></a-text>
+    </a-entity>
+  </a-marker>
+  <!-- ===================== ANATOMY: HUMAN SPINE ===================== -->
+  <a-marker type="pattern" url="markers/spine.patt" emitevents="true" smooth="true" smoothCount="5" smoothTolerance=".01" smoothThreshold="2"
+            announce="Human Spine - tap the screen to hold it open">
+    <a-entity scale=".7 .7 .7"><a-entity shadow-stage></a-entity>
+      <a-entity open-close rise="from:all">
+        <a-entity anatomy="kind:spine" position="0 0.25 0">
+          <a-entity oc-label position="0.45 0.2 0" look-at="[camera]"><a-plane width="0.34" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Vertebra" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+          <a-entity oc-label position="-0.45 0.55 0.1" look-at="[camera]"><a-plane width="0.34" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Disc" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+          <a-entity oc-label position="0.4 1.45 -0.2" look-at="[camera]"><a-plane width="0.39" height=".1" color="#0b1a12" material="shader:flat; opacity:.78; transparent:true"></a-plane><a-text value="Spinal cord" align="center" color="#ffffff" width="1.1" position="0 0 .005"></a-text></a-entity>
+        </a-entity>
+      </a-entity>
+      <a-text value="HUMAN SPINE" align="center" color="#ff8fa3" width="2.4" position="0 2.05 0" look-at="[camera]"></a-text>
+      <a-text value="Vertebrae, discs and the spinal cord" align="center" color="#ffffff" width="1.6" position="0 1.88 0" look-at="[camera]"></a-text>
+    </a-entity>
+  </a-marker>
+  <a-entity camera></a-entity>
+</a-scene>
+
+</body>
+</html>

@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Air Canvas — STEM Festival</title>
+<script src="mediapipe/hands/hands.js"></script>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#000;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#fff}
+  #stage{position:fixed;inset:0}
+  video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+  canvas{position:absolute;inset:0;width:100%;height:100%}
+  #hud{position:fixed;left:0;right:0;top:0;padding:10px 16px;background:linear-gradient(#0b3d1fdd,#0b3d1f00);pointer-events:none;z-index:5}
+  #hud h1{margin:0;font-size:18px;color:#ffe14d;letter-spacing:.5px}
+  #hud p{margin:3px 0 0;font-size:13px;opacity:.9}
+  #status{position:fixed;left:12px;bottom:12px;z-index:5;font:600 13px/1.5 ui-monospace,Menlo,Consolas,monospace;background:#0008;padding:6px 10px;border-radius:8px}
+  #btns{position:fixed;right:12px;bottom:12px;z-index:6;display:flex;gap:8px}
+  #btns button{font:600 14px system-ui,sans-serif;border:0;border-radius:20px;padding:10px 14px;background:#ffe14d;color:#0b3d1f;cursor:pointer}
+  #btns button.alt{background:#0b3d1f;color:#ffe14d}
+  #start{position:fixed;inset:0;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#0b3d1f;text-align:center;padding:24px}
+  #start h2{margin:0;color:#ffe14d;font-size:28px}
+  #start ul{margin:0;padding:0;list-style:none;font-size:16px;line-height:1.9}
+  #start button{font:700 18px system-ui,sans-serif;border:0;border-radius:28px;padding:14px 28px;background:#ffe14d;color:#0b3d1f;cursor:pointer}
+  #start small{opacity:.7}
+  #shot{position:fixed;inset:0;z-index:20;display:none;align-items:center;justify-content:center;background:#000c;flex-direction:column;gap:12px}
+  #shot img{max-width:90vw;max-height:70vh;border:4px solid #ffe14d;border-radius:8px}
+  #shot a,#shot button{font:600 15px system-ui,sans-serif;border:0;border-radius:20px;padding:10px 16px;background:#ffe14d;color:#0b3d1f;text-decoration:none;cursor:pointer}
+</style>
+</head>
+<body>
+<div id="stage">
+  <video id="cam" playsinline muted></video>
+  <canvas id="ink"></canvas>
+  <canvas id="ui"></canvas>
+</div>
+<div id="hud"><h1>AIR CANVAS · STEM FESTIVAL</h1><p>Draw in the air with your finger</p></div>
+<div id="status">Gesture: -<br>Tool: pen</div>
+<div id="btns"><button class="alt" id="clearBtn">Clear</button><button id="saveBtn">Save picture</button></div>
+
+<div id="start">
+  <h2>Air Canvas</h2>
+  <ul>
+    <li>☝️ <b>One finger up</b> — draw</li>
+    <li>✌️ <b>Two fingers up</b> — move without drawing, point at a colour to pick it</li>
+    <li>🖐️ <b>Open hand, hold still</b> — wipe the board clean</li>
+    <li>✊ <b>Fist</b> — rest</li>
+  </ul>
+  <button id="go">Start camera</button>
+  <small>Two people can draw at the same time — one hand each.</small>
+</div>
+
+<div id="shot"><img id="shotImg" alt="Your Air Canvas picture"><div style="display:flex;gap:10px"><a id="shotDl" download="air-canvas.png">Download</a><button id="shotClose">Close</button></div></div>
+
+<script>
+{
+/* ---------- setup ---------- */
+const video=document.getElementById('cam'), ink=document.getElementById('ink'), ui=document.getElementById('ui');
+const ic=ink.getContext('2d'), uc=ui.getContext('2d'), statusEl=document.getElementById('status');
+let W=0,H=0,DPR=Math.min(2,window.devicePixelRatio||1);
+
+// palette: Ghana colours first, then extras
+const SWATCHES=[
+  {name:'red',    col:'#ff2d2d'},
+  {name:'gold',   col:'#ffd21f'},
+  {name:'green',  col:'#16c35a'},
+  {name:'blue',   col:'#2fb4ff'},
+  {name:'pink',   col:'#ff5fc8'},
+  {name:'white',  col:'#ffffff'},
+  {name:'rainbow',col:'rainbow'},
+  {name:'eraser', col:'eraser'},
+];
+const SIZES=[6,12,22];
+let boxes=[], sizeBoxes=[];
+
+function layout(){
+  const old=document.createElement('canvas'); old.width=ink.width; old.height=ink.height; if(ink.width) old.getContext('2d').drawImage(ink,0,0);
+  W=innerWidth; H=innerHeight;
+  [ink,ui].forEach(c=>{ c.width=W*DPR; c.height=H*DPR; c.getContext('2d').setTransform(DPR,0,0,DPR,0,0); });
+  if(old.width) ic.drawImage(old,0,0,old.width,old.height,0,0,W,H);
+  const s=Math.max(44,Math.min(72,(H-140)/SWATCHES.length-8)), x=W-s-14; let y=70;
+  boxes=SWATCHES.map(sw=>{ const b={...sw,x,y,w:s,h:s}; y+=s+8; return b; });
+  const ss=Math.max(40,s*.8); sizeBoxes=SIZES.map((sz,i)=>({sz,x:14,y:70+i*(ss+8),w:ss,h:ss}));
+}
+addEventListener('resize',layout);
+
+/* ---------- per-hand state (up to two people) ---------- */
+const hands={}; // keyed by 'Left'/'Right'
+function handState(id){ return hands[id] || (hands[id]={colour:id==='Right'?'gold':'blue', size:12, last:null, sm:null, dwell:null, palm:0, mode:'-', hue:Math.random()*360}); }
+
+/* ---------- gesture reading ---------- */
+const d=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+function fingersUp(lm){
+  const w=lm[0], up=[];
+  up.push(d(lm[4],lm[17]) > d(lm[3],lm[17])*1.12 && d(lm[4],lm[5])>d(lm[0],lm[5])*.35); // thumb
+  [[8,6],[12,10],[16,14],[20,18]].forEach(([tip,pip])=>up.push(d(lm[tip],w) > d(lm[pip],w)*1.12));
+  return up;
+}
+function gesture(up){
+  const [t,i,m,r,p]=up;
+  if(i&&m&&r&&p) return 'clear';
+  if(i&&m&&!r&&!p) return 'hover';
+  if(i&&!m&&!r&&!p) return 'draw';
+  if(!i&&!m&&!r&&!p) return 'rest';
+  return 'hover';
+}
+
+/* ---------- map camera coords to the screen (video is mirrored + cropped to fill) ---------- */
+function toScreen(p){
+  const vw=video.videoWidth||1280, vh=video.videoHeight||720, s=Math.max(W/vw,H/vh), dw=vw*s, dh=vh*s;
+  return {x: W-((W-dw)/2 + p.x*dw), y: (H-dh)/2 + p.y*dh};
+}
+
+/* ---------- drawing ---------- */
+function strokeColour(st){
+  if(st.colour==='rainbow'){ st.hue=(st.hue+4)%360; return `hsl(${st.hue},100%,60%)`; }
+  return SWATCHES.find(s=>s.name===st.colour).col;
+}
+function drawSeg(st,a,b){
+  if(st.colour==='eraser'){
+    ic.save(); ic.globalCompositeOperation='destination-out'; ic.lineWidth=st.size*3.2; ic.lineCap='round';
+    ic.beginPath(); ic.moveTo(a.x,a.y); ic.lineTo(b.x,b.y); ic.stroke(); ic.restore(); return;
+  }
+  const c=strokeColour(st);
+  ic.lineCap='round'; ic.lineJoin='round';
+  ic.shadowColor=c; ic.shadowBlur=st.size*1.6;                      // neon glow
+  ic.strokeStyle=c; ic.lineWidth=st.size;
+  ic.beginPath(); ic.moveTo(a.x,a.y); ic.lineTo(b.x,b.y); ic.stroke();
+  ic.shadowBlur=0; ic.strokeStyle='rgba(255,255,255,.55)'; ic.lineWidth=Math.max(1.5,st.size*.28);   // bright core
+  ic.beginPath(); ic.moveTo(a.x,a.y); ic.lineTo(b.x,b.y); ic.stroke();
+}
+function clearInk(){ ic.clearRect(0,0,W,H); }
+
+/* ---------- UI layer ---------- */
+const BONES=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+function drawUI(results){
+  uc.clearRect(0,0,W,H);
+  const active=Object.values(hands).filter(h=>h.seen);
+  // palette
+  boxes.forEach(b=>{
+    uc.save();
+    if(b.col==='rainbow'){ const g=uc.createLinearGradient(b.x,b.y,b.x+b.w,b.y+b.h); ['#f33','#fc0','#3c6','#3bf','#c3f'].forEach((c,i)=>g.addColorStop(i/4,c)); uc.fillStyle=g; }
+    else if(b.col==='eraser'){ uc.fillStyle='#333'; }
+    else uc.fillStyle=b.col;
+    uc.fillRect(b.x,b.y,b.w,b.h);
+    if(b.col==='eraser'){ uc.fillStyle='#fff'; uc.font=`700 ${b.w*.22}px system-ui`; uc.textAlign='center'; uc.textBaseline='middle'; uc.fillText('ERASE',b.x+b.w/2,b.y+b.h/2); }
+    const owners=active.filter(h=>h.colour===b.name);
+    if(owners.length){ uc.lineWidth=4; uc.strokeStyle='#fff'; uc.strokeRect(b.x-3,b.y-3,b.w+6,b.h+6); }
+    uc.restore();
+  });
+  // brush sizes
+  sizeBoxes.forEach(b=>{
+    uc.fillStyle='#0009'; uc.fillRect(b.x,b.y,b.w,b.h);
+    uc.fillStyle='#fff'; uc.beginPath(); uc.arc(b.x+b.w/2,b.y+b.h/2,b.sz/2,0,7); uc.fill();
+    if(active.some(h=>h.size===b.sz)){ uc.lineWidth=3; uc.strokeStyle='#ffe14d'; uc.strokeRect(b.x-2,b.y-2,b.w+4,b.h+4); }
+  });
+  // hands
+  (results.multiHandLandmarks||[]).forEach((lm,k)=>{
+    const id=results.multiHandedness[k].label, st=handState(id), pts=lm.map(toScreen);
+    uc.strokeStyle='rgba(255,255,255,.75)'; uc.lineWidth=1.5;
+    BONES.forEach(([a,b])=>{ uc.beginPath(); uc.moveTo(pts[a].x,pts[a].y); uc.lineTo(pts[b].x,pts[b].y); uc.stroke(); });
+    pts.forEach(p=>{ uc.beginPath(); uc.arc(p.x,p.y,4,0,7); uc.fillStyle='#fff'; uc.fill(); uc.lineWidth=1; uc.strokeStyle='#0006'; uc.stroke(); });
+    const tip=st.sm||pts[8];
+    const c=st.colour==='eraser'?'#fff':st.colour==='rainbow'?`hsl(${st.hue},100%,60%)`:SWATCHES.find(s=>s.name===st.colour).col;
+    uc.beginPath(); uc.arc(tip.x,tip.y, st.mode==='draw'?st.size/2+6:14, 0,7); uc.lineWidth=3; uc.strokeStyle=c; uc.stroke();
+    if(st.dwell){ uc.beginPath(); uc.arc(tip.x,tip.y,22,-Math.PI/2,-Math.PI/2+Math.PI*2*st.dwell.p); uc.lineWidth=5; uc.strokeStyle='#ffe14d'; uc.stroke(); }
+    if(st.palm>0){ const p=pts[9]; uc.beginPath(); uc.arc(p.x,p.y,60,-Math.PI/2,-Math.PI/2+Math.PI*2*st.palm); uc.lineWidth=8; uc.strokeStyle='#ff5f5f'; uc.stroke();
+      uc.fillStyle='#fff'; uc.font='700 16px system-ui'; uc.textAlign='center'; uc.fillText('Clearing…',p.x,p.y+90); }
+  });
+}
+
+/* ---------- main hand update ---------- */
+let lastT=performance.now();
+function onResults(results){
+  const now=performance.now(), dt=now-lastT; lastT=now;
+  Object.values(hands).forEach(h=>h.seen=false);
+  const lines=[];
+  (results.multiHandLandmarks||[]).forEach((lm,k)=>{
+    const id=results.multiHandedness[k].label, st=handState(id); st.seen=true;
+    const g=gesture(fingersUp(lm)), raw=toScreen(lm[8]);
+    // smooth the fingertip (faster when moving fast, steadier when slow)
+    if(!st.sm) st.sm={...raw};
+    const sp=Math.hypot(raw.x-st.sm.x,raw.y-st.sm.y), a=Math.min(.85,.25+sp/60);
+    st.sm.x+= (raw.x-st.sm.x)*a; st.sm.y+= (raw.y-st.sm.y)*a;
+    const p={x:st.sm.x,y:st.sm.y};
+    st.mode=g;
+    if(g==='draw'){ if(st.last) drawSeg(st,st.last,p); st.last=p; } else st.last=null;
+    // pick a colour or size by holding the pointer over it
+    st.dwell=null;
+    if(g==='hover'||g==='draw'){
+      const hit=[...boxes,...sizeBoxes].find(b=>p.x>=b.x-6&&p.x<=b.x+b.w+6&&p.y>=b.y-6&&p.y<=b.y+b.h+6);
+      if(hit){ st.last=null;
+        st.hit = st.hit===hit ? st.hit : (st.t0=now, hit);
+        const prog=Math.min(1,(now-st.t0)/450); st.dwell={p:prog};
+        if(prog>=1){ if(hit.sz) st.size=hit.sz; else st.colour=hit.name; st.dwell=null; st.t0=now+1e9; }
+      } else st.hit=null;
+    } else st.hit=null;
+    // open hand held still clears the board
+    if(g==='clear'){ st.palm=Math.min(1,st.palm+dt/1300); if(st.palm>=1){ clearInk(); st.palm=0; } } else st.palm=Math.max(0,st.palm-dt/400);
+    lines.push(`${id==='Right'?'Hand A':'Hand B'}  Gesture: ${g}  Tool: ${st.colour==='eraser'?'eraser':'pen ('+st.colour+')'}`);
+  });
+  Object.values(hands).forEach(h=>{ if(!h.seen){ h.last=null; h.sm=null; h.dwell=null; h.palm=0; } });
+  statusEl.innerHTML = lines.length ? lines.join('<br>') : 'Show your hand to the camera';
+  drawUI(results);
+  window.__state={hands:(results.multiHandLandmarks||[]).length, modes:Object.values(hands).filter(h=>h.seen).map(h=>h.mode)};
+}
+
+/* ---------- start ---------- */
+const mp=new Hands({locateFile:f=>'mediapipe/hands/'+f});
+mp.setOptions({maxNumHands:2, modelComplexity:1, minDetectionConfidence:.6, minTrackingConfidence:.5, selfieMode:false});
+mp.onResults(onResults);
+
+async function start(){
+  document.querySelector('#start button').textContent='Loading…';
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user', width:{ideal:1280}, height:{ideal:720}}, audio:false});
+    video.srcObject=stream; await video.play();
+  }catch(e){ document.querySelector('#start small').textContent='Camera blocked: allow camera access, and open this page over https.'; document.querySelector('#start button').textContent='Try again'; return; }
+  layout(); document.getElementById('start').style.display='none';
+  const loop=async()=>{ if(video.readyState>=2 && !window.__pause){ try{ await mp.send({image:video}); }catch(e){} } requestAnimationFrame(loop); };
+  loop();
+}
+document.getElementById('go').addEventListener('click',start);
+document.getElementById('clearBtn').addEventListener('click',clearInk);
+
+// save: camera picture (mirrored) + drawing + festival badge
+document.getElementById('saveBtn').addEventListener('click',()=>{
+  const c=document.createElement('canvas'); c.width=W*DPR; c.height=H*DPR; const g=c.getContext('2d');
+  const vw=video.videoWidth, vh=video.videoHeight, s=Math.max(c.width/vw,c.height/vh), dw=vw*s, dh=vh*s;
+  g.save(); g.translate(c.width,0); g.scale(-1,1); g.drawImage(video,(c.width-dw)/2,(c.height-dh)/2,dw,dh); g.restore();
+  g.drawImage(ink,0,0);
+  g.fillStyle='#0b3d1fcc'; g.fillRect(0,c.height-44*DPR,c.width,44*DPR);
+  g.fillStyle='#ffe14d'; g.font=`700 ${18*DPR}px system-ui`; g.fillText('Air Canvas · STEM Festival',14*DPR,c.height-16*DPR);
+  const url=c.toDataURL('image/png');
+  document.getElementById('shotImg').src=url; document.getElementById('shotDl').href=url;
+  document.getElementById('shot').style.display='flex';
+});
+document.getElementById('shotClose').addEventListener('click',()=>document.getElementById('shot').style.display='none');
+window.__start=start; window.__onResults=onResults;
+}
+</script>
+</body>
+</html>

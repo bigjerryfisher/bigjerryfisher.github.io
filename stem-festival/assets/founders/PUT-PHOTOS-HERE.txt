@@ -1,0 +1,8 @@
+Put the founders' photos in this folder with exactly these names (JPG):
+
+  nkrumah.jpg  rawlings.jpg  danquah.jpg  akufo-addo.jpg
+  ako-adjei.jpg  ofori-atta.jpg  obetsebi-lamptey.jpg
+
+Portrait (taller than wide) photos look best. A photo shows up in a gold frame
+as soon as its file is here; if a file is missing, that frame just stays hidden.
+Use official photos the school has permission to use.
