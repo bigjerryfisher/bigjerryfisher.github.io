@@ -52,6 +52,7 @@ canvas.flat{background:url(img/axial-icon.svg) 50% 50%/min(60%,360px) no-repeat}
  --tint:0 194 238;background:radial-gradient(44% 58% at 73% 42%,rgb(var(--tint)/.3) 0%,rgb(var(--tint)/.13) 42%,transparent 100%),radial-gradient(46% 16% at 73% 82%,rgb(var(--tint)/.2),transparent)}
 .hero .btn-primary{--bs-btn-bg:rgb(var(--tint));--bs-btn-border-color:rgb(var(--tint));box-shadow:0 10px 44px -12px rgb(var(--tint)/.7)}
 .hero canvas{position:absolute;inset:0;width:100%;height:100%;-webkit-mask:linear-gradient(#000 80%,transparent);mask:linear-gradient(#000 80%,transparent)}
+@media(min-width:861px){.hero canvas.flat{background-position:94% 50%;background-size:min(28vw,360px)}}
 .hero .container{position:relative;pointer-events:none;flex:1;display:flex;flex-direction:column;justify-content:center;padding-block:48px}
 .hero .container>*{max-width:600px}
 .hero .btn{pointer-events:auto}
