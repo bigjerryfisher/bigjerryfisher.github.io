@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Axial Robotics</title>
+<meta name="claude:search" content="Homepage of Axial Robotics, an engineering company in Accra, Ghana. Shows its services, its team, internship and outreach, and a short form that starts a project on WhatsApp or by email. Company website with a day and a night look, led by the Axial A as a turning 3D object with an orbit around it.">
+<meta name="description" content="Axial Robotics turns ideas and research into working prototypes: robots, vision systems and smart devices, built in Accra, Ghana.">
+<meta name="theme-color" content="#07080B">
+<script>/* Choose day or night before anything is drawn, so the page never flashes */
+{let t;try{t=localStorage.getItem("axial-theme")}catch{}document.documentElement.dataset.bsTheme=t||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark")}</script>
+<link rel="icon" href="img/axial-icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/montserrat-800.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="bootstrap/bootstrap.min.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="navbar navbar-expand-lg sticky-top">
+  <div class="container">
+    <a class="navbar-brand" href="#home" aria-label="Axial Robotics, home"><img class="logo-night" src="img/axial-robotics-logo.svg" width="901" height="401" alt="Axial Robotics"><img class="logo-day" src="img/axial-robotics-logo-on-white.svg" width="968" height="468" loading="lazy" alt="Axial Robotics"></a>
+    <a class="btn btn-primary btn-sm order-lg-2 ms-auto ms-lg-4" href="#start">Start a project</a>
+    <button class="theme order-lg-3 ms-1 ms-lg-2" id="theme" type="button" aria-label="Switch between day and night">
+      <svg class="moon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.5 14.6A8.8 8.8 0 0 1 9.4 3.5a8.8 8.8 0 1 0 11.1 11.1z"/></svg>
+      <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.2" fill="currentColor"/><path d="M12 2v2.4M12 19.6V22M2 12h2.4M19.6 12H22M4.9 4.9l1.7 1.7M17.4 17.4l1.7 1.7M4.9 19.1l1.7-1.7M17.4 6.6l1.7-1.7"/></svg>
+    </button>
+    <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#menu" aria-controls="menu" aria-expanded="false" aria-label="Menu"><span class="navbar-toggler-icon"></span></button>
+    <nav class="collapse navbar-collapse order-lg-1" id="menu" aria-label="Main">
+      <ul class="navbar-nav ms-auto">
+        <li class="nav-item" data-proto hidden><a class="nav-link" href="#prototypes">Prototypes</a></li>
+        <li class="nav-item"><a class="nav-link" href="#services">Services</a></li>
+        <li class="nav-item" data-research hidden><a class="nav-link" href="#research">Research</a></li>
+        <li class="nav-item"><a class="nav-link" href="#internship">Internship</a></li>
+        <li class="nav-item"><a class="nav-link" href="#outreach">Outreach</a></li>
+        <li class="nav-item"><a class="nav-link" href="#about">About</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="home">
+<section class="hero" data-tint>
+  <canvas class="a3d" role="img" aria-label="The Axial pixel A as a solid 3D shape, turning slowly while small blocks orbit around it"></canvas>
+  <div class="container">
+    <h1>We turn ideas and research into working prototypes.</h1>
+    <p>Axial Robotics is an engineering company in Accra, Ghana. We design, simulate and build robots, vision systems and smart devices, then test them on the bench.</p>
+    <div class="d-flex flex-wrap gap-2"><a class="btn btn-primary" href="#start">Start a project</a><a class="btn btn-outline-light" href="#services">See what we do</a></div>
+  </div>
+</section>
+<div class="tools"><div class="container"><p>We build with</p><ul id="tools-list"></ul></div></div>
+
+<section class="band" id="prototypes" data-proto hidden style="padding-bottom:0"><div class="container">
+  <h2>On our bench</h2><p class="sub">A prototype we built, wired and programmed.</p>
+  <div class="works" id="prototypes-list"></div>
+</div></section>
+
+<section class="band" id="services"><div class="container">
+  <header><h2>What you can hire us for</h2><p class="sub">Pick one and tell us about your project.</p></header>
+  <div class="svc"><canvas class="a3d" data-mode="build" role="img" aria-label="The Axial A coming together block by block"></canvas><ul id="services-list"></ul></div>
+</div></section>
+
+<section class="band" id="research" data-research hidden style="padding-top:0"><div class="container">
+  <h2>Research</h2>
+  <div class="works three" id="research-list"></div>
+</div></section>
+
+<section class="band" id="about"><div class="container">
+  <h2 class="line2">Axial Robotics: born from Awusi, built to go bigger.</h2>
+  <div class="years">
+    <div><b>2018</b><p>Everything began with Awusi. It was a dream with a name.</p></div>
+    <div><b>2026</b><p>Out of Awusi came something bigger, and we gave it its own name: Axial Robotics.</p></div>
+    <div><b>Next</b><p>The A is where we started. Axial is where we're going.</p></div>
+  </div>
+</div></section>
+
+<section class="band" id="team"><div class="container">
+  <h2>The team</h2><p class="sub">The people behind Axial Robotics.</p>
+  <ul class="row row-cols-1 row-cols-md-2 row-cols-xl-4 g-3" id="team-list"></ul>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="container">
+  <div class="row g-3 duo">
+  <div class="col-lg-6" id="internship"><div class="panel"><h2>A 12-week internship, mostly remote</h2><p class="sub">Learn the foundations together, pick one of four tracks, then finish with a team project.</p>
+    <ul><li>Computer Vision &amp; AI</li><li>Embedded &amp; IoT</li><li>Robotics &amp; Control</li><li>Web &amp; App Dev</li></ul>
+    <a class="go" href="#start" data-pick="Internship">Ask about the internship</a></div></div>
+  <div class="col-lg-6" id="outreach"><div class="panel"><h2>Robotics for more people in Ghana</h2><p class="sub">Alongside client work, we run three outreach programmes.</p>
+    <ul><li>School STEM Outreach<span>Hands-on STEM sessions in schools</span></li><li>Build for Ghana<span>Our yearly hackathon</span></li><li>Women in Robotics &amp; STEM<span>Workshops for women in engineering</span></li></ul>
+    <a class="go" href="#start" data-pick="Outreach or school visit">Invite us or partner with us</a></div></div>
+</div></div></section>
+
+<section class="band" id="start"><div class="container"><div class="row gy-5 gx-lg-5">
+  <div class="col-lg-5">
+    <h2>Start a project</h2>
+    <p class="sub">Tell us what you need in a few lines. Your message opens in WhatsApp or email, ready for you to send.</p>
+    <dl>
+      <div><dt>WhatsApp</dt><dd><a data-wa></a></dd></div>
+      <div><dt>Email</dt><dd><a data-mail></a></dd></div>
+      <div><dt>LinkedIn</dt><dd><a data-li>Axial Robotics</a></dd></div>
+    </dl>
+  </div>
+  <form class="col-lg-7" id="ask">
+    <div class="mb-3"><label class="form-label" for="who">Your name or company</label><input class="form-control" id="who" autocomplete="name"></div>
+    <div class="mb-3"><label class="form-label" for="what">What do you need?</label><select class="form-select" id="what"></select></div>
+    <div class="mb-4"><label class="form-label" for="more">Describe the project</label><textarea class="form-control" id="more" placeholder="The problem, where it will be used, and when you need it"></textarea></div>
+    <div class="d-flex flex-wrap gap-2"><a class="btn btn-primary" id="send-wa">Continue on WhatsApp</a><a class="btn btn-outline-light" id="send-mail">Send by email</a></div>
+    <p class="note mt-3">Nothing is sent until you press send in WhatsApp or your email app.</p>
+  </form>
+</div></div></section>
+</main>
+
+<footer><div class="container">
+  <img class="logo-night" src="img/axial-robotics-logo.svg" width="901" height="401" alt="Axial Robotics" loading="lazy"><img class="logo-day" src="img/axial-robotics-logo-on-white.svg" width="968" height="468" alt="Axial Robotics" loading="lazy">
+  <ul><li><a data-wa></a></li><li><a data-mail></a></li><li><a data-li>LinkedIn</a></li><li><a href="#home">Back to top</a></li></ul>
+</div></footer>
+
+<script src="bootstrap/bootstrap.bundle.min.js"></script>
+<script src="content.js"></script>
+<script src="site.js"></script>
+<script src="axial3d.js"></script>
+</body>
+</html>
