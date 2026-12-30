@@ -61,7 +61,7 @@ const SITE = {
      "about" is the short highlight under the name. */
   team: [
     { name: "Jeremiah Fiifi Tetteh", role: "Founder & CEO", photo: "",
-      about: "Telecommunications engineer, certified in computer vision by MathWorks." },
+      about: "Telecommunications and electronics engineer. Computer vision engineer, certified by MathWorks." },
     { name: "Caleb Evans Larbi", role: "Computer Engineer", photo: "",
       about: "Proficient in computer vision, electronics and MATLAB." },
     { name: "Judith Afrah Bioh", role: "Electronic Engineer", photo: "",
