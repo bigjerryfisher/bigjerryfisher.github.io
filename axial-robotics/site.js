@@ -5,8 +5,8 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":
 const wa = t => "https://wa.me/" + SITE.whatsapp + (t ? "?text=" + encodeURIComponent(t) : "");
 const mail = (s, t) => "mailto:" + SITE.email + (s ? "?subject=" + encodeURIComponent(s) + "&body=" + encodeURIComponent(t) : "");
 
-all("[data-wa]").forEach(a => { a.href = wa(); a.textContent = SITE.whatsappShown; });
-all("[data-mail]").forEach(a => { a.href = mail(); a.textContent = SITE.email; });
+all("[data-wa]").forEach(a => { a.href = wa(); const t = a.querySelector("span"); if (t) t.textContent = SITE.whatsappShown; });
+all("[data-mail]").forEach(a => { a.href = mail(); const t = a.querySelector("span"); if (t) t.textContent = SITE.email; });
 all("[data-li]").forEach(a => { a.href = SITE.linkedin; });
 
 if ($("#tools-list")) $("#tools-list").innerHTML = SITE.tools.map(t => `<li>${esc(t)}</li>`).join("");

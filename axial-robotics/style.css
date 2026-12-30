@@ -150,6 +150,12 @@ canvas.flat{background:url(img/axial-icon.svg) 50% 50%/min(60%,360px) no-repeat}
 #start dt{color:var(--soft);font-size:.9375rem}
 #start dd{font-weight:800;overflow-wrap:anywhere}
 #start dd a{display:inline-block;padding-block:6px;text-underline-offset:5px}
+/* Contact icons */
+#start dl>div{position:relative;padding-left:68px}
+#start dd a.chip{position:absolute;left:0;top:4px;width:50px;height:50px;padding:0;display:grid;place-items:center;border-radius:14px;background:var(--cyan);color:var(--dark);transition:background-color .2s,color .2s}
+#start dl>div:hover .chip{background:var(--text);color:var(--bg)}
+.btn .ico{margin:-3px 10px 0 0}
+footer li a{display:inline-flex;align-items:center;gap:9px}
 .form-label{font-weight:800}
 .form-control,.form-select{font-weight:500;color:var(--text);background-color:var(--field);border-color:var(--field-edge);border-radius:14px;padding:12px 16px;min-height:54px}
 .form-control:focus,.form-select:focus{background-color:var(--field);color:var(--text);border-color:var(--cyan);box-shadow:0 0 0 .25rem #00C2EE40}
